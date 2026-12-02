@@ -1,0 +1,49 @@
+name: Day 7 Digital Wallet CI
+
+on:
+  push:
+    branches:
+      - main
+      - "**"
+    paths:
+      - "day-7-digital-wallet-ci/**"
+      - ".github/workflows/day7-digital-wallet-ci.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "day-7-digital-wallet-ci/**"
+      - ".github/workflows/day7-digital-wallet-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  lint-and-test:
+    name: Lint & Test Digital Wallet
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: day-7-digital-wallet-ci
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: day-7-digital-wallet-ci/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint code and verify syntax
+        run: |
+          ruff check .
+          python -m compileall -q wallet tests scripts
+
+      - name: Run unit test suite
+        run: pytest tests -v
