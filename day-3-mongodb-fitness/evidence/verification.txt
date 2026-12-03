@@ -1,0 +1,26 @@
+Day 3 schema verification
+
+Local checks run:
+  python -m unittest discover -s tests -v
+
+Observed:
+  Ran 3 tests in 0.001s
+  OK
+  node --check apply_schema.js: passed (exit 0)
+  node --check verify.js: passed (exit 0)
+  schema.json: valid JSON
+
+The tests load schema.json and verify both related collections, strict schema
+validation, fitness-specific constraints, and exactly the two documented
+compound indexes with their required key order.
+
+Live MongoDB verification was not available on this machine:
+  - mongosh and mongod are not installed.
+  - 127.0.0.1:27017 is not accepting connections.
+  - Docker cannot connect to the Docker Desktop Linux Engine.
+
+The live database verification is prepared in apply_schema.js and verify.js.
+When MongoDB is available, run the commands in README.md. verify.js inserts
+valid sample documents, confirms invalid documents are rejected with MongoDB
+document-validation error 121, and checks each target query can use its named
+index with IXSCAN. It deletes only the uniquely generated sample document IDs.

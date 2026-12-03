@@ -1,0 +1,182 @@
+{
+  "database": "fitness_coaching_demo",
+  "collections": {
+    "workout_plans": {
+      "validator": {
+        "$jsonSchema": {
+          "bsonType": "object",
+          "required": [
+            "coach_id",
+            "title",
+            "goal",
+            "difficulty",
+            "active",
+            "exercises",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "_id": {
+              "bsonType": "objectId"
+            },
+            "coach_id": {
+              "bsonType": "objectId"
+            },
+            "title": {
+              "bsonType": "string",
+              "minLength": 3,
+              "maxLength": 120
+            },
+            "goal": {
+              "bsonType": "string",
+              "enum": [
+                "strength",
+                "endurance",
+                "mobility",
+                "weight_management"
+              ]
+            },
+            "difficulty": {
+              "bsonType": "string",
+              "enum": [
+                "beginner",
+                "intermediate",
+                "advanced"
+              ]
+            },
+            "active": {
+              "bsonType": "bool"
+            },
+            "exercises": {
+              "bsonType": "array",
+              "minItems": 1,
+              "items": {
+                "bsonType": "object",
+                "required": [
+                  "name",
+                  "sets",
+                  "reps",
+                  "rest_seconds"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "bsonType": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "sets": {
+                    "bsonType": "int",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "reps": {
+                    "bsonType": "int",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "rest_seconds": {
+                    "bsonType": "int",
+                    "minimum": 0,
+                    "maximum": 600
+                  }
+                }
+              }
+            },
+            "created_at": {
+              "bsonType": "date"
+            },
+            "updated_at": {
+              "bsonType": "date"
+            }
+          }
+        }
+      },
+      "indexes": [
+        {
+          "keys": {
+            "coach_id": 1,
+            "active": 1,
+            "updated_at": -1
+          },
+          "options": {
+            "name": "plans_by_coach_active_recent"
+          }
+        }
+      ]
+    },
+    "progress_entries": {
+      "validator": {
+        "$jsonSchema": {
+          "bsonType": "object",
+          "required": [
+            "member_id",
+            "plan_id",
+            "recorded_at",
+            "metrics"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "_id": {
+              "bsonType": "objectId"
+            },
+            "member_id": {
+              "bsonType": "objectId"
+            },
+            "plan_id": {
+              "bsonType": "objectId"
+            },
+            "recorded_at": {
+              "bsonType": "date"
+            },
+            "metrics": {
+              "bsonType": "object",
+              "required": [
+                "body_weight_kg",
+                "workout_completed",
+                "duration_minutes"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "body_weight_kg": {
+                  "bsonType": [
+                    "double",
+                    "int",
+                    "long",
+                    "decimal"
+                  ],
+                  "minimum": 20,
+                  "maximum": 350
+                },
+                "workout_completed": {
+                  "bsonType": "bool"
+                },
+                "duration_minutes": {
+                  "bsonType": "int",
+                  "minimum": 1,
+                  "maximum": 360
+                }
+              }
+            },
+            "note": {
+              "bsonType": "string",
+              "maxLength": 1000
+            }
+          }
+        }
+      },
+      "indexes": [
+        {
+          "keys": {
+            "member_id": 1,
+            "recorded_at": -1
+          },
+          "options": {
+            "name": "progress_by_member_recent"
+          }
+        }
+      ]
+    }
+  }
+}
