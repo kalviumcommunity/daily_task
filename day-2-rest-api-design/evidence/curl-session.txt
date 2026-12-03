@@ -1,0 +1,26 @@
+Live run: 2026-12-03, against http://127.0.0.1:8081
+Server command: python -m app.server
+
+The JSON request bodies are in project-request.json and feedback-request.json.
+Commands were run from day-2-rest-api-design in PowerShell with curl.exe.
+
+> curl.exe -sS -w "\nHTTP %{http_code}\n" -X POST http://127.0.0.1:8081/api/projects -H "Content-Type: application/json" --data-binary "@evidence/project-request.json"
+{"id": "c6cc28fd-e55c-4fed-a78c-de375f535a57", "title": "Campus Garden", "description": "A student-led community garden.", "owner": "Vishwajeet", "repo_url": "https://example.com/campus-garden", "created_at": "2026-12-03T06:04:29.170840+00:00"}
+HTTP 201
+
+> curl.exe -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8081/api/projects
+{"data": [{"id": "c6cc28fd-e55c-4fed-a78c-de375f535a57", "title": "Campus Garden", "description": "A student-led community garden.", "owner": "Vishwajeet", "repo_url": "https://example.com/campus-garden", "created_at": "2026-12-03T06:04:29.170840+00:00"}], "count": 1}
+HTTP 200
+
+> curl.exe -sS -w "\nHTTP %{http_code}\n" -X POST http://127.0.0.1:8081/api/projects/c6cc28fd-e55c-4fed-a78c-de375f535a57/feedback -H "Content-Type: application/json" --data-binary "@evidence/feedback-request.json"
+{"id": "f13948cf-e7b3-46c8-acef-ab17dbd1e922", "project_id": "c6cc28fd-e55c-4fed-a78c-de375f535a57", "author_name": "Aarav", "rating": 5, "comment": "Clear goals and an impressive community impact.", "created_at": "2026-12-03T06:04:29.297914+00:00"}
+HTTP 201
+
+> curl.exe -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8081/api/projects/c6cc28fd-e55c-4fed-a78c-de375f535a57/feedback
+{"data": [{"id": "f13948cf-e7b3-46c8-acef-ab17dbd1e922", "project_id": "c6cc28fd-e55c-4fed-a78c-de375f535a57", "author_name": "Aarav", "rating": 5, "comment": "Clear goals and an impressive community impact.", "created_at": "2026-12-03T06:04:29.297914+00:00"}], "count": 1}
+HTTP 200
+
+Failure case: submitting feedback to a project ID not present in the in-memory store.
+> curl.exe -sS -w "\nHTTP %{http_code}\n" -X POST http://127.0.0.1:8081/api/projects/00000000-0000-0000-0000-000000000000/feedback -H "Content-Type: application/json" --data-binary "@evidence/feedback-request.json"
+{"error": {"code": "project_not_found", "message": "Project was not found."}}
+HTTP 404
