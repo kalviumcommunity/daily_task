@@ -1,62 +1,26 @@
-# IoT Energy Dashboard — Day 6
+# Daily Task Projects
 
-A small sensor-ingestion API and browser dashboard backed by PostgreSQL. Readings outside the configured range create anomaly alerts.
+This repository contains the following daily task projects:
 
-## Start
+| Day | Project | Location |
+| --- | --- | --- |
+| 2 | REST API design | [day-2-rest-api-design/](day-2-rest-api-design/) |
+| 3 | MongoDB fitness schema | [day-3-mongodb-fitness/](day-3-mongodb-fitness/) |
+| 6 | IoT Energy Dashboard | [day-6-iot-energy-dashboard/](day-6-iot-energy-dashboard/) |
+| 7 | Digital wallet and CI | [day-7-digital-wallet-ci/](day-7-digital-wallet-ci/) |
+| 8 | Restaurant reservations | [day-8-restaurant-reservations/](day-8-restaurant-reservations/) |
+| 9 | Finance HTTP debugging | [day-9-finance-http-debugging/](day-9-finance-http-debugging/) |
+| 10 | Travel itinerary testing strategy | [day-10-travel-itinerary/](day-10-travel-itinerary/) |
+| 11 | Redis caching for IoT sensor readings | [day-11-redis-caching/](day-11-redis-caching/) |
 
-```powershell
-Copy-Item .env.example .env
-docker compose up --build -d
-docker compose ps
-```
+Each listed day has a dedicated project folder containing its files and documentation.
 
-The database health check uses `pg_isready`. Compose starts the app only after the database reports healthy (`depends_on: condition: service_healthy`); the app also retries its database connection while initializing. The app health check calls `/health`, which verifies the database connection.
+Day 11 extends the Day-6 IoT dashboard with Redis caching for `GET /readings`; its implementation lives in the Day-6 app.
 
-## Data flow
+## Day 10 test command
 
-```text
-Sensor / browser
-      | POST /readings       GET /readings, /alerts
-      v
-  App :8080  --------------------> PostgreSQL :5432
-                                     |
-                                postgres_data
-                             (named persistent volume)
-```
-
-## API example
-
-Submit an in-range sensor reading:
+Run the travel itinerary unit and integration tests from the repository root:
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/readings `
-  -ContentType 'application/json' `
-  -Body '{"sensor_id":"meter-kitchen","value":42.7,"unit":"W"}'
+python -m unittest discover -s day-10-travel-itinerary/tests -t day-10-travel-itinerary -p "test*.py"
 ```
-
-Submit an anomalous reading (default range is 0–100 W), then inspect the alert:
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/readings `
-  -ContentType 'application/json' `
-  -Body '{"sensor_id":"meter-kitchen","value":125.4,"unit":"W"}'
-Invoke-RestMethod http://localhost:8080/alerts
-Invoke-RestMethod http://localhost:8080/readings
-Invoke-RestMethod http://localhost:8080/health
-```
-
-The root URL (`http://localhost:8080/`) shows the live dashboard. Configure the allowed range with `MIN_READING` and `MAX_READING`; database credentials and the host port are also configurable through `.env`.
-
-## Startup and persistence verification
-
-After startup, `docker compose ps` should show both `db` and `app` as healthy. For a persistence check, submit a reading and note its `id`, then run:
-
-```powershell
-docker compose down
-docker compose up -d
-Invoke-RestMethod http://localhost:8080/readings
-```
-
-The noted reading and its alert (if anomalous) should still be present because `postgres_data` is retained across `down`/`up`. `docker compose down -v` intentionally removes that data.
-
-Verification performed for this change: `docker compose config --quiet`, Python syntax parsing, and `git diff --check` all passed. Runtime startup and persistence could not be verified in this environment: `docker compose up --build -d` failed because the Docker Desktop Linux Engine pipe (`//./pipe/dockerDesktopLinuxEngine`) is unavailable. Start Docker Desktop and run the commands above to complete the runtime check.

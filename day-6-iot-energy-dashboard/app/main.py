@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -6,16 +7,64 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import psycopg
+import redis
 from psycopg.rows import dict_row
 
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 MIN_READING = float(os.environ.get("MIN_READING", "0"))
 MAX_READING = float(os.environ.get("MAX_READING", "100"))
+REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+READINGS_CACHE_KEY = "iot:readings:latest:100:v1"
+READINGS_CACHE_TTL_SECONDS = 10
+LOGGER = logging.getLogger(__name__)
+CACHE = redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 
 def connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def get_cached_readings(cache_client, load_from_database):
+    try:
+        cached = cache_client.get(READINGS_CACHE_KEY)
+    except redis.RedisError as error:
+        LOGGER.warning("Redis cache read failed; using PostgreSQL: %s", error)
+        return load_from_database()
+
+    if cached is not None:
+        try:
+            return json.loads(cached)
+        except (TypeError, json.JSONDecodeError) as error:
+            LOGGER.warning(
+                "Invalid readings cache value; refreshing from PostgreSQL: %s",
+                error,
+            )
+
+    rows = load_from_database()
+    encoded = json.dumps(
+        rows,
+        default=lambda value: value.isoformat()
+        if isinstance(value, datetime)
+        else str(value),
+    )
+    try:
+        cache_client.setex(
+            READINGS_CACHE_KEY, READINGS_CACHE_TTL_SECONDS, encoded
+        )
+    except redis.RedisError as error:
+        LOGGER.warning("Redis cache write failed; serving PostgreSQL result: %s", error)
+    return rows
+
+
+def invalidate_readings_cache(cache_client):
+    try:
+        cache_client.delete(READINGS_CACHE_KEY)
+    except redis.RedisError as error:
+        LOGGER.warning(
+            "Redis cache invalidation failed; TTL will expire stale data: %s",
+            error,
+        )
 
 
 def initialize_database():
@@ -108,10 +157,21 @@ refresh();setInterval(refresh,5000);
             return
 
         if path in ("/readings", "/alerts"):
-            table = "readings" if path == "/readings" else "alerts"
+            if path == "/readings":
+
+                def load_readings():
+                    with connect() as connection:
+                        return connection.execute(
+                            "SELECT * FROM readings ORDER BY id DESC LIMIT 100"
+                        ).fetchall()
+
+                rows = get_cached_readings(CACHE, load_readings)
+                self.respond(200, rows)
+                return
+
             with connect() as connection:
                 rows = connection.execute(
-                    f"SELECT * FROM {table} ORDER BY id DESC LIMIT 100"
+                    "SELECT * FROM alerts ORDER BY id DESC LIMIT 100"
                 ).fetchall()
             self.respond(200, rows)
             return
@@ -150,6 +210,7 @@ refresh();setInterval(refresh,5000);
                         """,
                         (row["id"], sensor_id, value, message),
                     )
+            invalidate_readings_cache(CACHE)
             self.respond(201, row)
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             self.respond(400, {"error": str(error)})
