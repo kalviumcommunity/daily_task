@@ -39,16 +39,26 @@ class _FakeSocket:
         return self._wfile.getvalue()
 
 
-def invoke_handler(handler_cls, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+def invoke_handler(
+    handler_cls,
+    method: str,
+    path: str,
+    body: dict | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, dict]:
     payload = json.dumps(body).encode("utf-8") if body is not None else b""
-    headers = [
+    request_headers = [
         f"{method} {path} HTTP/1.1",
         "Host: 127.0.0.1:8085",
     ]
     if body is not None:
-        headers.append("Content-Type: application/json")
-        headers.append(f"Content-Length: {len(payload)}")
-    raw_request = ("\r\n".join(headers) + "\r\n\r\n").encode("utf-8") + payload
+        request_headers.append("Content-Type: application/json")
+        request_headers.append(f"Content-Length: {len(payload)}")
+    if extra_headers:
+        request_headers.extend(
+            f"{name}: {value}" for name, value in extra_headers.items()
+        )
+    raw_request = ("\r\n".join(request_headers) + "\r\n\r\n").encode("utf-8") + payload
     sock = _FakeSocket(raw_request)
     handler_cls(sock, ("127.0.0.1", 50000), None)
     raw_response = sock.raw_response.decode("utf-8")
@@ -179,6 +189,7 @@ class ServerAndPortConflictTests(unittest.TestCase):
             max_party_size=8,
             cancellation_cutoff_hours=2.0,
             late_cancel_fee_per_guest=15.0,
+            admin_token="test-admin-token",
         )
         logger = configure_logger(log_file)
         store = ReservationStore(
@@ -218,6 +229,47 @@ class ServerAndPortConflictTests(unittest.TestCase):
             self.assertEqual(status, 201)
             self.assertEqual(created["table_id"], "T3")
 
+            status, unauthorized = invoke_handler(handler_cls, "GET", "/reservations")
+            self.assertEqual(status, 401)
+            self.assertEqual(unauthorized["error"], "Authentication required.")
+
+            status, unauthorized = invoke_handler(
+                handler_cls,
+                "GET",
+                "/reservations",
+                extra_headers={"Authorization": "Bearer incorrect-token"},
+            )
+            self.assertEqual(status, 401)
+
+            no_token_settings = Settings(
+                host="127.0.0.1",
+                port=8085,
+                data_file=data_file,
+                log_file=log_file,
+                max_party_size=8,
+                cancellation_cutoff_hours=2.0,
+                late_cancel_fee_per_guest=15.0,
+            )
+            no_token_handler = make_handler(store, no_token_settings, logger)
+            status, unavailable = invoke_handler(
+                no_token_handler, "GET", "/reservations"
+            )
+            self.assertEqual(status, 503)
+            self.assertIn("not configured", unavailable["error"])
+
+            status, unauthorized = invoke_handler(
+                handler_cls, "POST", f"/reservations/{created['id']}/cancel"
+            )
+            self.assertEqual(status, 401)
+            self.assertEqual(store.list_reservations()[0]["status"], "confirmed")
+
+            admin_headers = {"Authorization": "Bearer test-admin-token"}
+            status, listed = invoke_handler(
+                handler_cls, "GET", "/reservations", extra_headers=admin_headers
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(listed["count"], 1)
+
             status, bad = invoke_handler(
                 handler_cls,
                 "POST",
@@ -236,6 +288,7 @@ class ServerAndPortConflictTests(unittest.TestCase):
                 handler_cls,
                 "POST",
                 f"/reservations/{created['id']}/cancel",
+                extra_headers=admin_headers,
             )
             self.assertEqual(status, 200)
             self.assertEqual(cancelled["status"], "cancelled_free")

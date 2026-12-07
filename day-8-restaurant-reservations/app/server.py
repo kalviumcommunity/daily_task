@@ -1,4 +1,5 @@
 import errno
+import hmac
 import json
 import logging
 import os
@@ -45,13 +46,43 @@ def make_handler(store: ReservationStore, settings: Settings, logger: logging.Lo
         def log_message(self, format: str, *args) -> None:
             logger.info("http %s - %s", self.address_string(), format % args)
 
-        def respond(self, status: int, payload: dict | list) -> None:
+        def respond(
+            self,
+            status: int,
+            payload: dict | list,
+            headers: Optional[dict[str, str]] = None,
+        ) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+
+        def require_admin(self) -> bool:
+            expected_token = settings.admin_token
+            if not expected_token:
+                self.respond(503, {"error": "Reservation management is not configured."})
+                return False
+
+            authorization = self.headers.get("Authorization", "")
+            scheme, separator, supplied_token = authorization.partition(" ")
+            if (
+                not separator
+                or scheme.lower() != "bearer"
+                or not hmac.compare_digest(
+                    supplied_token.encode("utf-8"), expected_token.encode("utf-8")
+                )
+            ):
+                self.respond(
+                    401,
+                    {"error": "Authentication required."},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                return False
+            return True
 
         def read_json_body(self) -> dict:
             length_header = self.headers.get("Content-Length")
@@ -106,6 +137,8 @@ def make_handler(store: ReservationStore, settings: Settings, logger: logging.Lo
                     return
 
                 if parsed.path == "/reservations":
+                    if not self.require_admin():
+                        return
                     date_str = query.get("date", [None])[0]
                     status = query.get("status", [None])[0]
                     items = store.list_reservations(date_str=date_str, status=status)
@@ -140,6 +173,8 @@ def make_handler(store: ReservationStore, settings: Settings, logger: logging.Lo
 
                 parts = [part for part in parsed.path.split("/") if part]
                 if len(parts) == 3 and parts[0] == "reservations" and parts[2] == "cancel":
+                    if not self.require_admin():
+                        return
                     record = store.cancel_reservation(parts[1])
                     logger.info(
                         "reservation_cancelled id=%s status=%s fee=%.2f",

@@ -22,14 +22,17 @@ Default configuration (overridable via environment variables):
 | `MAX_PARTY_SIZE` | `8` | Maximum guests per online booking |
 | `CANCELLATION_CUTOFF_HOURS` | `2.0` | Free-cancellation window before slot |
 | `LATE_CANCEL_FEE_PER_GUEST` | `15.0` | Per-guest fee for late cancellations |
+| `RESERVATION_ADMIN_TOKEN` | unset | Bearer token required to list or cancel reservations |
 
 ### API Endpoints
 
 - `GET /health` — Service status, PID, bound address, file paths, and active rules.
 - `GET /availability?date=YYYY-MM-DD&slot=19:00&party_size=4` — Lists open tables fitting the party for slots `17:30`, `19:00`, `20:30`, `22:00`.
-- `GET /reservations` — Lists reservations (optional `date` and `status` filters).
+- `GET /reservations` — Lists reservations (optional `date` and `status` filters); requires `Authorization: Bearer <RESERVATION_ADMIN_TOKEN>`.
 - `POST /reservations` — Books the smallest available table that fits `party_size`.
-- `POST /reservations/<id>/cancel` — Cancels a booking, applying the free/late cancellation rule and releasing the table.
+- `POST /reservations/<id>/cancel` — Cancels a booking, applying the free/late cancellation rule and releasing the table; requires the admin bearer token.
+
+Set `RESERVATION_ADMIN_TOKEN` before starting the service to enable reservation listing and cancellation. If it is unset, these management endpoints fail closed with `503`; if a request omits or supplies an invalid token, they return `401`. Keep the token out of source control and use a secret manager and HTTPS-terminating reverse proxy for remote deployments. Public booking and availability remain unchanged.
 
 ### Run Unit Tests
 
