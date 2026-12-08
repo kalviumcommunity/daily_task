@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import os
@@ -6,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from app.finance import FinanceError, FinanceTracker
+from app.realtime import EventHub, RealtimeEvent
 
 
 @dataclass(frozen=True)
@@ -13,6 +15,7 @@ class ServerConfig:
     host: str
     port: int
     allowed_origin: str
+    events_token: str | None = None
 
     @classmethod
     def from_env(cls) -> "ServerConfig":
@@ -20,6 +23,7 @@ class ServerConfig:
             host=os.environ.get("FINANCE_HOST", "127.0.0.1"),
             port=int(os.environ.get("FINANCE_PORT", "8090")),
             allowed_origin=os.environ.get("CORS_ALLOWED_ORIGIN", "http://localhost:5173"),
+            events_token=os.environ.get("FINANCE_EVENTS_TOKEN"),
         )
 
 
@@ -102,7 +106,14 @@ def _dashboard_html(api_base: str) -> str:
 </html>"""
 
 
-def make_handler(tracker: FinanceTracker, config: ServerConfig, logger: logging.Logger):
+def make_handler(
+    tracker: FinanceTracker,
+    config: ServerConfig,
+    logger: logging.Logger,
+    event_hub: EventHub | None = None,
+):
+    active_event_hub = event_hub or EventHub()
+
     class FinanceHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args) -> None:
             logger.info("http %s - %s", self.address_string(), format % args)
@@ -115,7 +126,7 @@ def make_handler(tracker: FinanceTracker, config: ServerConfig, logger: logging.
                 return {
                     "Access-Control-Allow-Origin": origin,
                     "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
-                    "Access-Control-Allow-Headers": "Content-Type",
+                    "Access-Control-Allow-Headers": "Authorization, Content-Type, Last-Event-ID",
                     "Vary": "Origin",
                 }
             return {"Vary": "Origin"}
@@ -208,9 +219,94 @@ def make_handler(tracker: FinanceTracker, config: ServerConfig, logger: logging.
                     month = query.get("month", [""])[0]
                     self.respond_json(200, tracker.get_budgets(month))
                     return
+                if parsed.path == "/events":
+                    self._stream_events(query.get("month", [""])[0])
+                    return
                 self.respond_json(404, {"error": "Endpoint not found."})
             except FinanceError as exc:
                 self.respond_json(exc.status_code, {"error": str(exc)})
+
+        def _stream_events(self, month: str) -> None:
+            if not config.events_token:
+                self.respond_json(503, {"error": "Realtime events are not configured."})
+                return
+
+            authorization = self.headers.get("Authorization", "")
+            scheme, _, supplied_token = authorization.partition(" ")
+            if (
+                scheme.lower() != "bearer"
+                or not supplied_token
+                or not hmac.compare_digest(
+                    supplied_token.encode("utf-8"),
+                    config.events_token.encode("utf-8"),
+                )
+            ):
+                self.respond_json(401, {"error": "A valid bearer token is required."})
+                return
+
+            budget_snapshot = tracker.get_budgets(month)
+            raw_cursor = self.headers.get("Last-Event-ID")
+            cursor: int | None = None
+            if raw_cursor is not None:
+                try:
+                    cursor = int(raw_cursor)
+                except ValueError:
+                    self.respond_json(400, {"error": "Last-Event-ID must be a non-negative integer."})
+                    return
+                if cursor < 0:
+                    self.respond_json(400, {"error": "Last-Event-ID must be a non-negative integer."})
+                    return
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            for key, value in self._cors_headers_for_origin().items():
+                self.send_header(key, value)
+            self.end_headers()
+
+            def send_event(event: RealtimeEvent) -> None:
+                self.wfile.write(event.to_sse().encode("utf-8"))
+                self.wfile.flush()
+
+            def send_snapshot(reason: str, event_id: int) -> None:
+                send_event(
+                    RealtimeEvent(
+                        event_id,
+                        "budget.snapshot",
+                        {"month": budget_snapshot["month"], "budgets": budget_snapshot["budgets"], "reason": reason},
+                    )
+                )
+
+            try:
+                if cursor is None:
+                    cursor = active_event_hub.latest_id
+                    send_snapshot("initial", cursor)
+                else:
+                    replay = active_event_hub.events_after(cursor)
+                    if replay.stale_cursor:
+                        cursor = replay.latest_id
+                        send_snapshot("cursor_expired", cursor)
+                    else:
+                        for event in replay.events:
+                            send_event(event)
+                            cursor = event.event_id
+
+                while True:
+                    batch = active_event_hub.wait_for_events_after(cursor, timeout=15)
+                    if batch.stale_cursor:
+                        cursor = batch.latest_id
+                        send_snapshot("cursor_expired", cursor)
+                    elif batch.events:
+                        for event in batch.events:
+                            send_event(event)
+                            cursor = event.event_id
+                    else:
+                        self.wfile.write(b": keep-alive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.info("realtime_client_disconnected")
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
@@ -223,6 +319,27 @@ def make_handler(tracker: FinanceTracker, config: ServerConfig, logger: logging.
                         date_str=payload.get("date", ""),
                         category=payload.get("category"),
                     )
+                    expense = result["expense"]
+                    budget_status = result["budget_status"]
+                    event_payload = {
+                        "expense_id": expense["id"],
+                        "month": expense["month"],
+                        "category": expense["category"],
+                        "description": expense["description"],
+                        "amount_cents": expense["amount_cents"],
+                        "budget_status": budget_status,
+                    }
+                    active_event_hub.publish("expense.categorized", event_payload)
+                    if budget_status["alert_level"] is not None:
+                        active_event_hub.publish(
+                            "budget.alert",
+                            {
+                                "expense_id": expense["id"],
+                                "month": expense["month"],
+                                "category": expense["category"],
+                                "budget_status": budget_status,
+                            },
+                        )
                     self.respond_json(201, result)
                     return
                 self.respond_json(404, {"error": "Endpoint not found."})

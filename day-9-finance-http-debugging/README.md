@@ -18,6 +18,12 @@ python -m pytest day-9-finance-http-debugging/tests -v
 PYTHONPATH=day-9-finance-http-debugging python day-9-finance-http-debugging/scripts/reproduce_cors_failure.py
 ```
 
+To enable the realtime event stream, set `FINANCE_EVENTS_TOKEN` before starting
+the server. The token is required only by `GET /events`; the existing finance
+endpoints retain their original Day-9 behavior. See
+[`day-13-realtime-events/`](../day-13-realtime-events/) for the event contract
+and reconnect behavior.
+
 ### API Endpoints
 
 - `GET /` — Minimal browser dashboard for submitting expenses and viewing monthly budget alerts.
@@ -25,6 +31,7 @@ PYTHONPATH=day-9-finance-http-debugging python day-9-finance-http-debugging/scri
 - `POST /expenses` — Categorizes an expense (`groceries`, `dining`, `utilities`, `transport`, `housing`, `entertainment`, `other`) and returns the updated monthly budget status (`201 Created` or `400 Bad Request`).
 - `GET /expenses?month=YYYY-MM&category=...` — Lists filtered expenses (`200 OK`).
 - `GET /budgets?month=YYYY-MM` — Lists monthly spend, remaining budget, utilization `%`, and active alerts (`200 OK`).
+- `GET /events?month=YYYY-MM` — Authenticated Server-Sent Events stream for categorized expenses and budget alerts; requires `Authorization: Bearer <FINANCE_EVENTS_TOKEN>`.
 - `PUT /budgets/<category>` — Updates a category's monthly limit (`200 OK`, `400`/`404` on invalid input).
 
 ## Request Path Investigation (Browser to Server)

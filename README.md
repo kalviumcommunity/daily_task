@@ -12,10 +12,12 @@ This repository contains the following daily task projects:
 | 9 | Finance HTTP debugging | [day-9-finance-http-debugging/](day-9-finance-http-debugging/) |
 | 10 | Travel itinerary testing strategy | [day-10-travel-itinerary/](day-10-travel-itinerary/) |
 | 11 | Redis caching for IoT sensor readings | [day-11-redis-caching/](day-11-redis-caching/) |
+| 13 | Realtime finance budget alerts | [day-13-realtime-events/](day-13-realtime-events/) |
 
 Each listed day has a dedicated project folder containing its files and documentation.
 
 Day 11 extends the Day-6 IoT dashboard with Redis caching for `GET /readings`; its implementation lives in the Day-6 app.
+Day 13 extends the Day-9 finance tracker with an authenticated, replayable SSE event stream; its implementation lives in the Day-9 app.
 
 ## Day 10 test command
 

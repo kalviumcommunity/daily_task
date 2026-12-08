@@ -3,6 +3,7 @@ import json
 import logging
 
 from app.finance import FinanceTracker
+from app.realtime import EventHub
 from app.server import ServerConfig, make_handler
 
 
@@ -187,3 +188,105 @@ def test_validation_errors_and_budget_update() -> None:
     )
     assert status == 404
     assert missing is not None and "error" in missing
+
+
+def test_expense_publishes_categorization_and_budget_alert_events() -> None:
+    event_hub = EventHub()
+    handler = make_handler(
+        FinanceTracker(),
+        ServerConfig(host="127.0.0.1", port=8090, allowed_origin="", events_token="test-token"),
+        logging.getLogger("test_realtime"),
+        event_hub=event_hub,
+    )
+
+    status, _, _ = invoke_http(
+        handler,
+        "POST",
+        "/expenses",
+        {"description": "Trader Joe's groceries", "amount_cents": 42000, "date": "2026-12-03"},
+    )
+
+    assert status == 201
+    batch = event_hub.events_after(0)
+    assert [event.name for event in batch.events] == ["expense.categorized", "budget.alert"]
+    assert batch.events[0].payload["category"] == "groceries"
+    assert batch.events[1].payload["budget_status"]["alert_level"] == "warning"
+
+
+def test_event_replay_ignores_duplicates_and_reports_expired_cursors() -> None:
+    event_hub = EventHub(history_limit=2)
+    event_hub.publish("expense.categorized", {"expense_id": "one"})
+    event_hub.publish("budget.alert", {"expense_id": "one"})
+
+    first_replay = event_hub.events_after(1)
+    assert [event.event_id for event in first_replay.events] == [2]
+    assert event_hub.events_after(2).events == ()
+
+    event_hub.publish("expense.categorized", {"expense_id": "two"})
+    stale_replay = event_hub.events_after(0)
+    assert stale_replay.stale_cursor
+    assert stale_replay.latest_id == 3
+
+
+def test_realtime_endpoint_requires_configured_bearer_token() -> None:
+    handler = make_handler(
+        FinanceTracker(),
+        ServerConfig(host="127.0.0.1", port=8090, allowed_origin="", events_token="secret"),
+        logging.getLogger("test_realtime_auth"),
+    )
+
+    status, _, body = invoke_http(handler, "GET", "/events?month=2026-12")
+    assert status == 401
+    assert body == {"error": "A valid bearer token is required."}
+
+    status, _, body = invoke_http(
+        handler,
+        "GET",
+        "/events?month=2026-12",
+        extra_headers={"Authorization": "Bearer secret", "Last-Event-ID": "not-an-id"},
+    )
+    assert status == 400
+    assert body == {"error": "Last-Event-ID must be a non-negative integer."}
+
+    unconfigured_handler = make_handler(
+        FinanceTracker(),
+        ServerConfig(host="127.0.0.1", port=8090, allowed_origin=""),
+        logging.getLogger("test_realtime_auth_unconfigured"),
+    )
+    status, _, body = invoke_http(unconfigured_handler, "GET", "/events?month=2026-12")
+    assert status == 503
+    assert body == {"error": "Realtime events are not configured."}
+
+
+def test_sse_stream_sends_initial_and_expired_cursor_snapshots() -> None:
+    class DisconnectingEventHub(EventHub):
+        def wait_for_events_after(self, cursor: int, timeout: float):
+            raise ConnectionAbortedError
+
+    event_hub = DisconnectingEventHub(history_limit=1)
+    event_hub.publish("expense.categorized", {"expense_id": "first"})
+    event_hub.publish("budget.alert", {"expense_id": "second"})
+    handler = make_handler(
+        FinanceTracker(),
+        ServerConfig(host="127.0.0.1", port=8090, allowed_origin="", events_token="secret"),
+        logging.getLogger("test_realtime_stream"),
+        event_hub=event_hub,
+    )
+
+    def request_stream(headers: dict[str, str]) -> str:
+        lines = ["GET /events?month=2026-12 HTTP/1.1", "Host: 127.0.0.1:8090"]
+        lines.extend(f"{key}: {value}" for key, value in headers.items())
+        sock = _FakeSocket(("\r\n".join(lines) + "\r\n\r\n").encode("utf-8"))
+        handler(sock, ("127.0.0.1", 52000), None)
+        return sock.raw_response.decode("utf-8")
+
+    initial = request_stream({"Authorization": "Bearer secret"})
+    assert "Content-Type: text/event-stream; charset=utf-8" in initial
+    assert 'event: budget.snapshot\ndata: {"month":"2026-12"' in initial
+    assert '"reason":"initial"' in initial
+
+    recovered = request_stream(
+        {"Authorization": "Bearer secret", "Last-Event-ID": "0"}
+    )
+    assert "id: 2\nevent: budget.snapshot" in recovered
+    assert '"reason":"cursor_expired"' in recovered
