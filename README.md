@@ -13,6 +13,7 @@ This repository contains the following daily task projects:
 | 10 | Travel itinerary testing strategy | [day-10-travel-itinerary/](day-10-travel-itinerary/) |
 | 11 | Redis caching for IoT sensor readings | [day-11-redis-caching/](day-11-redis-caching/) |
 | 13 | Realtime finance budget alerts | [day-13-realtime-events/](day-13-realtime-events/) |
+| 16 | Queue and background jobs for digital wallet payments | [day-16-digital-wallet-jobs/](day-16-digital-wallet-jobs/) |
 
 Each listed day has a dedicated project folder containing its files and documentation.
 
